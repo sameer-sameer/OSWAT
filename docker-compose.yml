@@ -1,0 +1,58 @@
+name: oswat
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: oswat-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oswat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oswat}
+      POSTGRES_DB: ${POSTGRES_DB:-oswat}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - oswat_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-oswat} -d ${POSTGRES_DB:-oswat}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [oswat]
+
+  redis:
+    image: redis:7-alpine
+    container_name: oswat-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --save
+      - "60"
+      - "1"
+      - --loglevel
+      - warning
+      - --maxmemory
+      - "256mb"
+      - --maxmemory-policy
+      - allkeys-lru
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - oswat_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks: [oswat]
+
+volumes:
+  oswat_pgdata:
+  oswat_redisdata:
+
+networks:
+  oswat:
+    driver: bridge

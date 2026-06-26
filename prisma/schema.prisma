@@ -1,0 +1,205 @@
+// OSWAT Prisma schema. Database is OPTIONAL — the app runs in demo mode with
+// localStorage-backed evidence when DATABASE_URL is unset. When configured,
+// these models persist users, cases, evidence, reports, audit logs and the
+// API-key vault.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id            String          @id @default(cuid())
+  email         String          @unique
+  username      String          @unique
+  password      String
+  fullName      String?
+  avatarUrl     String?
+  role          Role            @default(ANALYST)
+  organization  String?
+  bio           String?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  cases         Case[]
+  reports       Report[]
+  searches      SearchHistory[]
+  auditLogs     AuditLog[]
+  apiKeys       ApiKeySecret[]
+  settings      UserSettings?
+}
+
+enum Role {
+  ADMIN
+  ANALYST
+  VIEWER
+}
+
+model UserSettings {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  theme           String   @default("dark")
+  notifications   Boolean  @default(true)
+  autoSave        Boolean  @default(true)
+  defaultModule   String   @default("dashboard")
+  language        String   @default("en")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// ───────────────────────────── Investigations ──────────────────────────
+
+model Case {
+  id          String         @id @default(cuid())
+  userId      String
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  status      CaseStatus     @default(ACTIVE)
+  priority    Priority       @default(MEDIUM)
+  tags        String[]
+  data        Json?
+  entities    Entity[]
+  notes       Note[]
+  evidence    Evidence[]
+  events      TimelineEvent[]
+  reports     Report[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+}
+
+enum CaseStatus {
+  ACTIVE
+  REVIEW
+  CLOSED
+  ARCHIVED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model Entity {
+  id              String   @id @default(cuid())
+  caseId          String
+  case            Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  type            String   // username|email|phone|domain|ip|image|url|hash
+  value           String
+  metadata        Json?
+  source          String?
+  confidence      Int      @default(0)
+  riskScore       Int      @default(0)
+  verification    String?  // verified|partial|unverified|failed
+  tags            String[]
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  @@index([caseId])
+  @@index([type, value])
+}
+
+model Note {
+  id        String   @id @default(cuid())
+  caseId    String
+  case      Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  body      String
+  pinned    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Evidence {
+  id        String   @id @default(cuid())
+  caseId    String
+  case      Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  filename  String
+  mimeType  String
+  size      Int
+  sha256    String
+  sourceUrl String?
+  notes     String?
+  createdAt DateTime @default(now())
+
+  @@index([caseId])
+  @@index([sha256])
+}
+
+model TimelineEvent {
+  id        String   @id @default(cuid())
+  caseId    String
+  case      Case     @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  occurredAt DateTime
+  label     String
+  detail    String?
+  source    String
+  createdAt DateTime @default(now())
+
+  @@index([caseId, occurredAt])
+}
+
+model SearchHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  module    String
+  query     String
+  results   Json?
+  createdAt DateTime @default(now())
+}
+
+model Report {
+  id              String     @id @default(cuid())
+  userId          String
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  caseId          String?
+  case            Case?      @relation(fields: [caseId], references: [id])
+  title           String
+  classification  String     @default("INTERNAL")
+  summary         String?
+  content         Json
+  format          String     @default("pdf")
+  createdAt       DateTime   @default(now())
+}
+
+// ───────────────────────────── Audit & Vault ───────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action    String   // login|logout|search|export|case_create|case_close|...
+  scope     String   // route or module
+  status    String   // ok|error
+  metadata  Json?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([action])
+}
+
+model ApiKeySecret {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider    String   // virustotal|abuseipdb|shodan|...
+  // Encrypted with VAULT_MASTER_KEY. Never store plaintext.
+  ciphertext  String
+  // Public identifier shown in UI (e.g. last 3 chars).
+  hint        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  lastUsedAt  DateTime?
+
+  @@unique([userId, provider])
+}
